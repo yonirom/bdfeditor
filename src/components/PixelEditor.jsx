@@ -4,7 +4,23 @@ import { bitmapToPixels } from '../utils/bdfParser';
 import { getGlyphDescription } from '../utils/unicodeData';
 
 const PixelEditor = ({ glyph, fontBoundingBox, properties, onUpdate, onUpdateBbx }) => {
-    const [fbxGrid, setFbxGrid] = useState([]);
+    const [localBbx, setLocalBbx] = useState(glyph.bbx);
+    const [fbxGrid, setFbxGrid] = useState(() => {
+        if (glyph) {
+            const { width: gw, height: gh } = glyph.bbx;
+            const grid = Array(gh).fill(null).map(() => Array(gw).fill(false));
+            const glyphPixels = bitmapToPixels(glyph.bitmap, gw);
+
+            for (let r = 0; r < gh; r++) {
+                for (let c = 0; c < gw; c++) {
+                    grid[r][c] = glyphPixels[r][c];
+                }
+            }
+            return grid;
+        }
+        return [];
+    });
+    const [isDirty, setIsDirty] = useState(false);
     const [isDrawing, setIsDrawing] = useState(false);
     const [drawMode, setDrawMode] = useState(true);
 
@@ -14,28 +30,21 @@ const PixelEditor = ({ glyph, fontBoundingBox, properties, onUpdate, onUpdateBbx
     const [boxDragCurrent, setBoxDragCurrent] = useState(null);
 
     useEffect(() => {
-        if (glyph && fontBoundingBox) {
-            const { width: FW, height: FH, xOffset: FX, yOffset: FY } = fontBoundingBox;
-            const { width: gw, height: gh, xOffset: gx, yOffset: gy } = glyph.bbx;
-
-            const grid = Array(FH).fill(null).map(() => Array(FW).fill(false));
+        if (glyph) {
+            setLocalBbx(glyph.bbx);
+            const { width: gw, height: gh } = glyph.bbx;
+            const grid = Array(gh).fill(null).map(() => Array(gw).fill(false));
             const glyphPixels = bitmapToPixels(glyph.bitmap, gw);
-
-            const startX = gx - FX;
-            const startY = (FH + FY) - (gh + gy);
 
             for (let r = 0; r < gh; r++) {
                 for (let c = 0; c < gw; c++) {
-                    const targetR = startY + r;
-                    const targetC = startX + c;
-                    if (targetR >= 0 && targetR < FH && targetC >= 0 && targetC < FW) {
-                        grid[targetR][targetC] = glyphPixels[r][c];
-                    }
+                    grid[r][c] = glyphPixels[r][c];
                 }
             }
             setFbxGrid(grid);
+            setIsDirty(false);
         }
-    }, [glyph, fontBoundingBox]);
+    }, [glyph, glyph.bitmap]);
 
     const handleMouseDown = (row, col) => {
         if (isEditBoxMode) {
@@ -68,15 +77,22 @@ const PixelEditor = ({ glyph, fontBoundingBox, properties, onUpdate, onUpdateBbx
             const minC = Math.min(boxDragStart.col, boxDragCurrent.col);
             const maxC = Math.max(boxDragStart.col, boxDragCurrent.col);
 
-            const { width: FW, height: FH, xOffset: FX, yOffset: FY } = fontBoundingBox;
+            const { width: gw, height: gh, xOffset: gx, yOffset: gy } = localBbx;
+            const { height: FH, yOffset: FY } = fontBoundingBox;
 
             const newGw = maxC - minC + 1;
             const newGh = maxR - minR + 1;
-            const newGx = minC + FX;
-            const newGy = (FH + FY) - maxR - 1;
+
+            // Calculate starting Y in font coordinates
+            const oldStartY = (FH + FY) - (gh + gy);
+            const newStartY = oldStartY + minR;
+
+            const newGx = gx + minC;
+            const newGy = (FH + FY) - newStartY - newGh;
 
             if (newGw > 0 && newGh > 0) {
-                onUpdateBbx({ width: newGw, height: newGh, xOffset: newGx, yOffset: newGy });
+                setLocalBbx({ width: newGw, height: newGh, xOffset: newGx, yOffset: newGy });
+                setIsDirty(true);
             }
 
             setBoxDragStart(null);
@@ -88,24 +104,16 @@ const PixelEditor = ({ glyph, fontBoundingBox, properties, onUpdate, onUpdateBbx
         const newGrid = [...fbxGrid.map(r => [...r])];
         newGrid[row][col] = mode;
         setFbxGrid(newGrid);
-        saveChanges(newGrid);
+        setIsDirty(true);
     };
 
-    const saveChanges = (gridToSave = fbxGrid) => {
-        const { width: FW, height: FH, xOffset: FX, yOffset: FY } = fontBoundingBox;
-        const { width: gw, height: gh, xOffset: gx, yOffset: gy } = glyph.bbx;
-
-        const startX = gx - FX;
-        const startY = (FH + FY) - (gh + gy);
-
+    const handleSave = () => {
+        const { width: gw, height: gh } = localBbx;
         const newBitmap = [];
         for (let r = 0; r < gh; r++) {
             let rowBits = "";
             for (let c = 0; c < gw; c++) {
-                const gridR = startY + r;
-                const gridC = startX + c;
-                const bit = (gridR >= 0 && gridR < FH && gridC >= 0 && gridC < FW) ? gridToSave[gridR][gridC] : false;
-                rowBits += bit ? '1' : '0';
+                rowBits += fbxGrid[r][c] ? '1' : '0';
             }
 
             const paddedBits = rowBits.padEnd(Math.ceil(gw / 8) * 8, '0');
@@ -114,18 +122,38 @@ const PixelEditor = ({ glyph, fontBoundingBox, properties, onUpdate, onUpdateBbx
         }
 
         onUpdate(newBitmap);
+        if (JSON.stringify(localBbx) !== JSON.stringify(glyph.bbx)) {
+            onUpdateBbx(localBbx);
+        }
+        setIsDirty(false);
+    };
+
+    const handleDiscard = () => {
+        setLocalBbx(glyph.bbx);
+        const { width: gw, height: gh } = glyph.bbx;
+        const grid = Array(gh).fill(null).map(() => Array(gw).fill(false));
+        const glyphPixels = bitmapToPixels(glyph.bitmap, gw);
+
+        for (let r = 0; r < gh; r++) {
+            for (let c = 0; c < gw; c++) {
+                grid[r][c] = glyphPixels[r][c];
+            }
+        }
+        setFbxGrid(grid);
+        setIsDirty(false);
     };
 
     if (!glyph || !fontBoundingBox || fbxGrid.length === 0) return null;
 
     const { width: FW, height: FH, xOffset: FX, yOffset: FY } = fontBoundingBox;
-    const { width: gw, height: gh, xOffset: gx, yOffset: gy } = glyph.bbx;
-    const startX = gx - FX;
-    const startY = (FH + FY) - (gh + gy);
+    const { width: gw, height: gh, xOffset: gx, yOffset: gy } = localBbx;
 
-    // Calculate guide lines
-    const baselineRow = FH + FY;
-    const verticalBaseline = -FX;
+    // Calculate guides in local grid coordinates
+    const startY = (FH + FY) - (gh + gy);
+    const startX = gx - FX;
+
+    const baselineRow = (FH + FY) - startY;
+    const verticalBaseline = -startX;
     const dwidthLine = verticalBaseline + glyph.dwidth[0];
 
     const metrics = {
@@ -142,7 +170,21 @@ const PixelEditor = ({ glyph, fontBoundingBox, properties, onUpdate, onUpdateBbx
                     {String.fromCodePoint(glyph.encoding)}
                 </div>
                 <div className="editor-info-text">
-                    <h3>{glyph.name} ({getGlyphDescription(glyph.encoding)})</h3>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <h3>{glyph.name} ({getGlyphDescription(glyph.encoding)})</h3>
+                        {isDirty && (
+                            <div className="action-buttons" style={{ display: 'flex', gap: '8px' }}>
+                                <button
+                                    onClick={handleDiscard}
+                                    style={{ padding: '4px 12px', borderRadius: '4px', border: '1px solid var(--border-subtle)', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '0.8125rem' }}
+                                >Discard</button>
+                                <button
+                                    onClick={handleSave}
+                                    style={{ padding: '4px 16px', borderRadius: '4px', border: 'none', background: 'var(--accent-primary)', color: '#fff', cursor: 'pointer', fontSize: '0.8125rem', fontWeight: '500' }}
+                                >Save Changes</button>
+                            </div>
+                        )}
+                    </div>
                     <div className="bbx-controls" style={{ display: 'flex', gap: '12px', alignItems: 'center', marginTop: '4px' }}>
                         <div className="mode-tabs" style={{ display: 'flex', background: 'var(--bg-main)', borderRadius: '6px', padding: '2px', border: '1px solid var(--border-subtle)' }}>
                             <button
@@ -166,7 +208,10 @@ const PixelEditor = ({ glyph, fontBoundingBox, properties, onUpdate, onUpdateBbx
                             <input
                                 type="number"
                                 value={gw}
-                                onChange={(e) => onUpdateBbx({ width: parseInt(e.target.value) || 0, height: gh, xOffset: gx, yOffset: gy })}
+                                onChange={(e) => {
+                                    setLocalBbx({ ...localBbx, width: parseInt(e.target.value) || 0 });
+                                    setIsDirty(true);
+                                }}
                                 style={{ width: '48px', padding: '2px 4px', background: 'var(--bg-main)', border: '1px solid var(--border-subtle)', color: 'var(--text-main)', borderRadius: '4px', fontSize: '0.75rem' }}
                                 title="Width"
                             />
@@ -174,7 +219,10 @@ const PixelEditor = ({ glyph, fontBoundingBox, properties, onUpdate, onUpdateBbx
                             <input
                                 type="number"
                                 value={gh}
-                                onChange={(e) => onUpdateBbx({ width: gw, height: parseInt(e.target.value) || 0, xOffset: gx, yOffset: gy })}
+                                onChange={(e) => {
+                                    setLocalBbx({ ...localBbx, height: parseInt(e.target.value) || 0 });
+                                    setIsDirty(true);
+                                }}
                                 style={{ width: '48px', padding: '2px 4px', background: 'var(--bg-main)', border: '1px solid var(--border-subtle)', color: 'var(--text-main)', borderRadius: '4px', fontSize: '0.75rem' }}
                                 title="Height"
                             />
@@ -184,7 +232,10 @@ const PixelEditor = ({ glyph, fontBoundingBox, properties, onUpdate, onUpdateBbx
                             <input
                                 type="number"
                                 value={gx}
-                                onChange={(e) => onUpdateBbx({ width: gw, height: gh, xOffset: parseInt(e.target.value) || 0, yOffset: gy })}
+                                onChange={(e) => {
+                                    setLocalBbx({ ...localBbx, xOffset: parseInt(e.target.value) || 0 });
+                                    setIsDirty(true);
+                                }}
                                 style={{ width: '48px', padding: '2px 4px', background: 'var(--bg-main)', border: '1px solid var(--border-subtle)', color: 'var(--text-main)', borderRadius: '4px', fontSize: '0.75rem' }}
                                 title="X Offset"
                             />
@@ -192,7 +243,10 @@ const PixelEditor = ({ glyph, fontBoundingBox, properties, onUpdate, onUpdateBbx
                             <input
                                 type="number"
                                 value={gy}
-                                onChange={(e) => onUpdateBbx({ width: gw, height: gh, xOffset: gx, yOffset: parseInt(e.target.value) || 0 })}
+                                onChange={(e) => {
+                                    setLocalBbx({ ...localBbx, yOffset: parseInt(e.target.value) || 0 });
+                                    setIsDirty(true);
+                                }}
                                 style={{ width: '48px', padding: '2px 4px', background: 'var(--bg-main)', border: '1px solid var(--border-subtle)', color: 'var(--text-main)', borderRadius: '4px', fontSize: '0.75rem' }}
                                 title="Y Offset"
                             />
@@ -205,18 +259,13 @@ const PixelEditor = ({ glyph, fontBoundingBox, properties, onUpdate, onUpdateBbx
                 <div
                     className="pixel-grid fbx-grid"
                     style={{
-                        gridTemplateColumns: `repeat(${FW}, 16px)`,
+                        gridTemplateColumns: `repeat(${gw}, 16px)`,
                         width: 'max-content'
                     }}
                     onMouseUp={handleMouseUp}
                 >
                     {fbxGrid.map((row, rIdx) =>
                         row.map((pixel, cIdx) => {
-                            let isInsideGlyph = (
-                                rIdx >= startY && rIdx < startY + gh &&
-                                cIdx >= startX && cIdx < startX + gw
-                            );
-
                             let isInsideDragBox = false;
                             if (isEditBoxMode && boxDragStart && boxDragCurrent) {
                                 const minR = Math.min(boxDragStart.row, boxDragCurrent.row);
@@ -224,18 +273,15 @@ const PixelEditor = ({ glyph, fontBoundingBox, properties, onUpdate, onUpdateBbx
                                 const minC = Math.min(boxDragStart.col, boxDragCurrent.col);
                                 const maxC = Math.max(boxDragStart.col, boxDragCurrent.col);
                                 isInsideDragBox = rIdx >= minR && rIdx <= maxR && cIdx >= minC && cIdx <= maxC;
-
-                                // Hide original glyph box while actively dragging to avoid visual confusion
-                                isInsideGlyph = false;
                             }
 
                             const classes = ["pixel"];
                             if (pixel) classes.push("active");
-                            if (isInsideGlyph) classes.push("glyph-area");
-                            else classes.push("fbx-area");
+                            classes.push("glyph-area");
 
                             if (isInsideDragBox) classes.push("drag-box-area");
 
+                            // Render guides if they fall within the glyph box
                             if (rIdx === metrics.ascent) classes.push("guide-ascent");
                             if (rIdx === metrics.descent) classes.push("guide-descent");
                             if (rIdx === metrics.capHeight) classes.push("guide-cap");

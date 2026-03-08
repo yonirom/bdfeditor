@@ -7,12 +7,14 @@ import PixelEditor from './components/PixelEditor';
 import PreviewPanel from './components/PreviewPanel';
 import MetadataPanel from './components/MetadataPanel';
 import TextSelectorPanel from './components/TextSelectorPanel';
+import MergeModal from './components/MergeModal';
 import { getGlyphDescription } from './utils/unicodeData';
 
 function App() {
   const [bdf, setBdf] = useState(null);
   const [selectedGlyphIndex, setSelectedGlyphIndex] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
+  const [mergeCandidateBdf, setMergeCandidateBdf] = useState(null);
 
   // Handle file drop
   const handleDrop = (e) => {
@@ -43,7 +45,6 @@ function App() {
     a.click();
     URL.revokeObjectURL(url);
   };
-
   const handleMergeFont = (e) => {
     const file = e.target.files[0];
     if (!file || !bdf) return;
@@ -52,24 +53,8 @@ function App() {
     reader.onload = (event) => {
       const content = event.target.result;
       try {
-        const mergedBdf = parseBDF(content);
-
-        // Find existing encodings to prevent overwrite
-        const existingEncodings = new Set(bdf.glyphs.map(g => g.encoding));
-
-        // Filter incoming glyphs to only new ones
-        const newGlyphs = mergedBdf.glyphs.filter(g => !existingEncodings.has(g.encoding));
-
-        if (newGlyphs.length > 0) {
-          const updatedBdf = {
-            ...bdf,
-            glyphs: [...bdf.glyphs, ...newGlyphs]
-          };
-          setBdf(updatedBdf);
-          alert(`Successfully merged ${newGlyphs.length} new glyphs.`);
-        } else {
-          alert('No new unique glyphs found in the uploaded font.');
-        }
+        const parsed = parseBDF(content);
+        setMergeCandidateBdf(parsed);
       } catch (err) {
         alert('Failed to parse the font file for merging.');
         console.error(err);
@@ -81,6 +66,35 @@ function App() {
     reader.readAsText(file);
   };
 
+  const handleMergeConfirm = (selectedDwidths) => {
+    if (!mergeCandidateBdf || !bdf) return;
+
+    // Find existing encodings to prevent overwrite
+    const existingEncodings = new Set(bdf.glyphs.map(g => g.encoding));
+
+    // Filter incoming glyphs to selected DWIDTHs and only new encodings
+    const newGlyphs = mergeCandidateBdf.glyphs.filter(g => {
+      const gDwidth = g.dwidth && g.dwidth[0] !== undefined ? g.dwidth[0] : null;
+      return selectedDwidths.includes(gDwidth) && !existingEncodings.has(g.encoding);
+    });
+
+    if (newGlyphs.length > 0) {
+      const updatedBdf = {
+        ...bdf,
+        glyphs: [...bdf.glyphs, ...newGlyphs]
+      };
+      setBdf(updatedBdf);
+      alert(`Successfully merged ${newGlyphs.length} new glyphs.`);
+    } else {
+      alert('No new unique glyphs found for the selected options.');
+    }
+
+    setMergeCandidateBdf(null);
+  };
+
+  const handleMergeCancel = () => {
+    setMergeCandidateBdf(null);
+  };
 
   const updateGlyph = (newBitmap) => {
     if (!bdf) return;
@@ -255,6 +269,14 @@ function App() {
         </div>
       </header>
 
+      {mergeCandidateBdf && (
+        <MergeModal
+          mergeCandidateBdf={mergeCandidateBdf}
+          onMerge={handleMergeConfirm}
+          onCancel={handleMergeCancel}
+        />
+      )}
+
       {bdf ? (
         <>
           <aside className="sidebar">
@@ -274,6 +296,7 @@ function App() {
             />
             <div className="editor-card">
               <PixelEditor
+                key={`${bdf.properties.FONT || 'font'}-${selectedGlyph?.encoding || 'none'}-${bdf.metadata.boundingBox.width}x${bdf.metadata.boundingBox.height}`}
                 glyph={selectedGlyph}
                 fontBoundingBox={bdf.metadata.boundingBox}
                 properties={bdf.properties}
