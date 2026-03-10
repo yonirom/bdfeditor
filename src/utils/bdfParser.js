@@ -34,10 +34,10 @@ export const parseBDF = (content) => {
       };
     } else if (cmd === 'FONTBOUNDINGBOX') {
       bdf.metadata.boundingBox = {
-        width: parseInt(parts[1]),
-        height: parseInt(parts[2]),
-        xOffset: parseInt(parts[3]),
-        yOffset: parseInt(parts[4])
+        width: parseInt(parts[1]) || 0,
+        height: parseInt(parts[2]) || 0,
+        xOffset: parseInt(parts[3]) || 0,
+        yOffset: parseInt(parts[4]) || 0
       };
     } else if (cmd === 'STARTPROPERTIES') {
       inProperties = true;
@@ -60,10 +60,10 @@ export const parseBDF = (content) => {
       currentGlyph.dwidth = [parseInt(parts[1]), parseInt(parts[2])];
     } else if (cmd === 'BBX') {
       currentGlyph.bbx = {
-        width: parseInt(parts[1]),
-        height: parseInt(parts[2]),
-        xOffset: parseInt(parts[3]),
-        yOffset: parseInt(parts[4])
+        width: parseInt(parts[1]) || 0,
+        height: parseInt(parts[2]) || 0,
+        xOffset: parseInt(parts[3]) || 0,
+        yOffset: parseInt(parts[4]) || 0
       };
     } else if (cmd === 'BITMAP') {
       inBitmap = true;
@@ -87,7 +87,14 @@ export const parseBDF = (content) => {
  */
 export const bitmapToPixels = (bitmap, width) => {
   return bitmap.map(hex => {
-    const bits = parseInt(hex, 16).toString(2).padStart(Math.ceil(width / 8) * 8, '0');
-    return bits.split('').slice(0, width).map(bit => bit === '1');
+    let bits = '';
+    // Strip whitespace to handle cases like "FF C0"
+    const cleanHex = hex.replace(/\s+/g, '');
+    for (const char of cleanHex) {
+      bits += parseInt(char, 16).toString(2).padStart(4, '0');
+    }
+    // BDF Spec: BITMAP data is left-aligned within the byte(s).
+    // Padding on the right with zeros to the width if the hex string was short.
+    return bits.padEnd(width, '0').split('').slice(0, width).map(bit => bit === '1');
   });
 };

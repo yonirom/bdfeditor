@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { bitmapToPixels } from '../utils/bdfParser';
 
-const GlyphPreview = ({ glyph }) => {
+const GlyphPreview = ({ glyph, pxSize = 1 }) => {
     const canvasRef = useRef(null);
 
     useEffect(() => {
@@ -10,7 +10,6 @@ const GlyphPreview = ({ glyph }) => {
             const ctx = canvas.getContext('2d');
             const pixels = bitmapToPixels(glyph.bitmap, glyph.bbx.width);
 
-            const pxSize = 2;
             canvas.width = glyph.bbx.width * pxSize;
             canvas.height = glyph.bbx.height * pxSize;
 

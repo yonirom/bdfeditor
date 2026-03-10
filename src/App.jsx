@@ -12,7 +12,8 @@ import { getGlyphDescription } from './utils/unicodeData';
 
 function App() {
   const [bdf, setBdf] = useState(null);
-  const [selectedGlyphIndex, setSelectedGlyphIndex] = useState(0);
+  const [selectedEncoding, setSelectedEncoding] = useState(null);
+  const [virtualGlyph, setVirtualGlyph] = useState(null);
   const [isDragging, setIsDragging] = useState(false);
   const [mergeCandidateBdf, setMergeCandidateBdf] = useState(null);
 
@@ -28,7 +29,8 @@ function App() {
         const content = event.target.result;
         const parsed = parseBDF(content);
         setBdf(parsed);
-        setSelectedGlyphIndex(0);
+        setSelectedEncoding(parsed.glyphs[0]?.encoding || 0);
+        setVirtualGlyph(null);
       };
       reader.readAsText(file);
     }
@@ -98,12 +100,27 @@ function App() {
 
   const updateGlyph = (newBitmap) => {
     if (!bdf) return;
+
+    // Check if we are updating a virtual glyph
+    if (virtualGlyph && virtualGlyph.encoding === selectedEncoding) {
+      const committedGlyph = { ...virtualGlyph, bitmap: newBitmap };
+      const newBdf = {
+        ...bdf,
+        glyphs: [...bdf.glyphs, committedGlyph]
+      };
+      setBdf(newBdf);
+      setVirtualGlyph(null);
+      return;
+    }
+
     const newBdf = { ...bdf };
     const newGlyphs = [...newBdf.glyphs];
-    const newGlyph = { ...newGlyphs[selectedGlyphIndex] };
+    const index = newGlyphs.findIndex(g => g.encoding === selectedEncoding);
+    if (index === -1) return;
 
+    const newGlyph = { ...newGlyphs[index] };
     newGlyph.bitmap = newBitmap;
-    newGlyphs[selectedGlyphIndex] = newGlyph;
+    newGlyphs[index] = newGlyph;
 
     newBdf.glyphs = newGlyphs;
     setBdf(newBdf);
@@ -111,8 +128,12 @@ function App() {
 
   const updateGlyphBbx = (newBbx) => {
     if (!bdf) return;
-    const newBdf = { ...bdf };
-    const glyph = { ...newBdf.glyphs[selectedGlyphIndex] };
+
+    const glyph = virtualGlyph && virtualGlyph.encoding === selectedEncoding
+      ? { ...virtualGlyph }
+      : { ...bdf.glyphs.find(g => g.encoding === selectedEncoding) };
+
+    if (!glyph.encoding) return;
 
     // We need to reformat the bitmap data to match the new width and height
     const oldWidth = glyph.bbx.width;
@@ -125,7 +146,17 @@ function App() {
     for (let r = 0; r < newHeight; r++) {
       if (r < oldHeight) {
         // Line exists, need to potentially pad or truncate based on new width
-        let bits = parseInt(glyph.bitmap[r], 16).toString(2).padStart(Math.ceil(oldWidth / 8) * 8, '0');
+        // Convert hex to bits character-by-character to ensure left-alignment
+        let bits = "";
+        const hex = glyph.bitmap[r];
+        for (const char of hex) {
+          bits += parseInt(char, 16).toString(2).padStart(4, '0');
+        }
+
+        // Pad bits to the left-aligned byte boundary of the old width for truncation/padding
+        const oldByteAlignedWidth = Math.ceil(oldWidth / 8) * 8;
+        bits = bits.padEnd(oldByteAlignedWidth, '0');
+
         // Truncate to exact old width
         bits = bits.substring(0, oldWidth);
 
@@ -135,22 +166,37 @@ function App() {
           bits = bits.substring(0, newWidth);
         }
 
-        // Pad to byte boundary
-        const paddedBits = bits.padEnd(Math.ceil(newWidth / 8) * 8, '0');
-        const hex = parseInt(paddedBits, 2).toString(16).toUpperCase().padStart(Math.ceil(newWidth / 8) * 2, '0');
-        newBitmap.push(hex);
+        // Pad to byte boundary and convert back to hex
+        let resHex = "";
+        const newByteAlignedWidth = Math.ceil(newWidth / 8) * 8;
+        const paddedBits = bits.padEnd(newByteAlignedWidth, '0');
+
+        for (let i = 0; i < paddedBits.length; i += 4) {
+          const chunk = paddedBits.slice(i, i + 4);
+          resHex += parseInt(chunk, 2).toString(16).toUpperCase();
+        }
+        newBitmap.push(resHex);
       } else {
-        // Extra height added, fill with zeros
-        const paddedBits = "0".repeat(Math.ceil(newWidth / 8) * 8);
-        const hex = parseInt(paddedBits, 2).toString(16).toUpperCase().padStart(Math.ceil(newWidth / 8) * 2, '0');
-        newBitmap.push(hex);
+        // Extra height added, fill with zeros for each required byte
+        const newByteAlignedWidth = Math.ceil(newWidth / 8) * 8;
+        const resHex = "0".repeat(newByteAlignedWidth / 4);
+        newBitmap.push(resHex);
       }
     }
 
     glyph.bbx = newBbx;
     glyph.bitmap = newBitmap;
-    newBdf.glyphs[selectedGlyphIndex] = glyph;
-    setBdf(newBdf);
+
+    if (virtualGlyph && virtualGlyph.encoding === selectedEncoding) {
+      setVirtualGlyph(glyph);
+    } else {
+      const newBdf = { ...bdf };
+      const index = newBdf.glyphs.findIndex(g => g.encoding === selectedEncoding);
+      if (index !== -1) {
+        newBdf.glyphs[index] = glyph;
+        setBdf(newBdf);
+      }
+    }
   };
 
   const loadSampleFont = async () => {
@@ -160,7 +206,8 @@ function App() {
       const content = await response.text();
       const parsed = parseBDF(content);
       setBdf(parsed);
-      setSelectedGlyphIndex(0);
+      setSelectedEncoding(parsed.glyphs[0]?.encoding || 0);
+      setVirtualGlyph(null);
     } catch (err) {
       console.error(err);
       alert('Failed to load sample font: ' + err.message);
@@ -188,10 +235,10 @@ function App() {
   const handleSelectGlyph = (encoding) => {
     if (!bdf) return;
 
-    let index = bdf.glyphs.findIndex(g => g.encoding === encoding);
+    const index = bdf.glyphs.findIndex(g => g.encoding === encoding);
 
-    // If the glyph is missing in the font, create a blank one automatically
     if (index === -1) {
+      // Create a virtual glyph that isn't committed to bdf.glyphs yet
       const { width, height, xOffset, yOffset } = bdf.metadata.boundingBox;
       const hexWidth = Math.ceil(width / 8) * 2;
       const emptyLine = "0".repeat(hexWidth);
@@ -206,15 +253,17 @@ function App() {
         bitmap: bitmap
       };
 
-      const newBdf = { ...bdf, glyphs: [...bdf.glyphs, newGlyph] };
-      setBdf(newBdf);
-      index = newBdf.glyphs.length - 1;
+      setVirtualGlyph(newGlyph);
+    } else {
+      setVirtualGlyph(null);
     }
 
-    setSelectedGlyphIndex(index);
+    setSelectedEncoding(encoding);
   };
 
-  const selectedGlyph = bdf?.glyphs[selectedGlyphIndex];
+  const selectedGlyph = virtualGlyph && virtualGlyph.encoding === selectedEncoding
+    ? virtualGlyph
+    : bdf?.glyphs.find(g => g.encoding === selectedEncoding);
 
   return (
     <div
@@ -241,8 +290,10 @@ function App() {
                 if (e.target.files[0]) {
                   const reader = new FileReader();
                   reader.onload = (event) => {
-                    setBdf(parseBDF(event.target.result));
-                    setSelectedGlyphIndex(0);
+                    const parsed = parseBDF(event.target.result);
+                    setBdf(parsed);
+                    setSelectedEncoding(parsed.glyphs[0]?.encoding || 0);
+                    setVirtualGlyph(null);
                   };
                   reader.readAsText(e.target.files[0]);
                 }
@@ -282,7 +333,7 @@ function App() {
           <aside className="sidebar">
             <GlyphSidebar
               glyphs={bdf.glyphs}
-              selectedIndex={selectedGlyphIndex}
+              selectedEncoding={selectedEncoding}
               onSelect={handleSelectGlyph}
               fontBoundingBox={bdf.metadata.boundingBox}
             />
@@ -291,7 +342,7 @@ function App() {
           <main className="main-content">
             <TextSelectorPanel
               bdf={bdf}
-              selectedIndex={selectedGlyphIndex}
+              selectedEncoding={selectedEncoding}
               onSelect={handleSelectGlyph}
             />
             <div className="editor-card">

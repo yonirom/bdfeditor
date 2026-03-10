@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Type } from 'lucide-react';
 import GlyphPreview from './GlyphPreview';
 
-const TextSelectorPanel = ({ bdf, selectedIndex, onSelect }) => {
+const TextSelectorPanel = ({ bdf, selectedEncoding, onSelect }) => {
     const [text, setText] = useState('Antigravity');
 
     const handleCharClick = (char) => {
@@ -26,7 +26,7 @@ const TextSelectorPanel = ({ bdf, selectedIndex, onSelect }) => {
                 {text ? Array.from(text).map((char, i) => {
                     const codePoint = char.codePointAt(0);
                     const index = bdf.glyphs.findIndex(g => g.encoding === codePoint);
-                    const isSelected = index !== -1 && index === selectedIndex;
+                    const isSelected = codePoint === selectedEncoding;
                     const isMissing = index === -1;
 
                     return (
@@ -37,7 +37,7 @@ const TextSelectorPanel = ({ bdf, selectedIndex, onSelect }) => {
                             title={isMissing ? `Create '${char}' (U+${codePoint.toString(16).toUpperCase().padStart(4, '0')})` : `Edit '${char}' (U+${codePoint.toString(16).toUpperCase().padStart(4, '0')})`}
                         >
                             <div className="char-button-preview">
-                                {index !== -1 ? <GlyphPreview glyph={bdf.glyphs[index]} /> : <span className="empty-placeholder"></span>}
+                                {index !== -1 ? <GlyphPreview glyph={bdf.glyphs[index]} pxSize={1} /> : <span className="empty-placeholder"></span>}
                             </div>
                             <div className="char-button-text">
                                 {char}

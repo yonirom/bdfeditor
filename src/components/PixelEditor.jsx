@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { MousePointer2, Crop } from 'lucide-react';
 import { bitmapToPixels } from '../utils/bdfParser';
 import { getGlyphDescription } from '../utils/unicodeData';
@@ -29,6 +29,38 @@ const PixelEditor = ({ glyph, fontBoundingBox, properties, onUpdate, onUpdateBbx
     const [boxDragStart, setBoxDragStart] = useState(null);
     const [boxDragCurrent, setBoxDragCurrent] = useState(null);
 
+    const canvasRef = useRef(null);
+
+    // Update real-time pixel-perfect preview
+    useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas || !fbxGrid || fbxGrid.length === 0) return;
+
+        const ctx = canvas.getContext('2d');
+        const { width, height } = localBbx;
+
+        // Clear and resize if needed
+        canvas.width = width;
+        canvas.height = height;
+
+        const imageData = ctx.createImageData(width, height);
+        const data = imageData.data;
+
+        for (let r = 0; r < height; r++) {
+            for (let c = 0; c < width; c++) {
+                const idx = (r * width + c) * 4;
+                const active = fbxGrid[r][c];
+                // Use CSS variable values if possible, for now hardcode to white/black or theme colors
+                // Since this is pixel-perfect, we'll use white for active and transparent for inactive
+                data[idx] = active ? 255 : 0;     // R
+                data[idx + 1] = active ? 255 : 0;   // G
+                data[idx + 2] = active ? 255 : 0;   // B
+                data[idx + 3] = active ? 255 : 0;   // A (opaque or transparent)
+            }
+        }
+        ctx.putImageData(imageData, 0, 0);
+    }, [fbxGrid, localBbx.width, localBbx.height]);
+
     useEffect(() => {
         if (glyph) {
             setLocalBbx(glyph.bbx);
@@ -45,6 +77,27 @@ const PixelEditor = ({ glyph, fontBoundingBox, properties, onUpdate, onUpdateBbx
             setIsDirty(false);
         }
     }, [glyph, glyph.bitmap]);
+
+    // Re-generate grid when local bounding box dimensions change
+    useEffect(() => {
+        if (!fbxGrid || fbxGrid.length === 0) return;
+
+        const { width: newW, height: newH } = localBbx;
+        const oldH = fbxGrid.length;
+        const oldW = fbxGrid[0].length;
+
+        if (newW !== oldW || newH !== oldH) {
+            const newGrid = Array(newH).fill(null).map((_, r) =>
+                Array(newW).fill(null).map((_, c) => {
+                    if (r < oldH && c < oldW) {
+                        return fbxGrid[r][c];
+                    }
+                    return false;
+                })
+            );
+            setFbxGrid(newGrid);
+        }
+    }, [localBbx.width, localBbx.height]);
 
     const handleMouseDown = (row, col) => {
         if (isEditBoxMode) {
@@ -116,8 +169,15 @@ const PixelEditor = ({ glyph, fontBoundingBox, properties, onUpdate, onUpdateBbx
                 rowBits += fbxGrid[r][c] ? '1' : '0';
             }
 
-            const paddedBits = rowBits.padEnd(Math.ceil(gw / 8) * 8, '0');
-            const hex = parseInt(paddedBits, 2).toString(16).toUpperCase().padStart(Math.ceil(gw / 8) * 2, '0');
+            let hex = "";
+            for (let i = 0; i < rowBits.length; i += 4) {
+                const chunk = rowBits.slice(i, i + 4).padEnd(4, '0');
+                hex += parseInt(chunk, 2).toString(16).toUpperCase();
+            }
+            // BDF spec: The hex string must be an even number of characters (byte-aligned)
+            if (hex.length % 2 !== 0) {
+                hex += '0';
+            }
             newBitmap.push(hex);
         }
 
@@ -168,6 +228,28 @@ const PixelEditor = ({ glyph, fontBoundingBox, properties, onUpdate, onUpdateBbx
             <div className="editor-info">
                 <div className="glyph-sample-text" style={{ width: '48px', height: '48px', fontSize: '28px' }} title="Reference Character">
                     {String.fromCodePoint(glyph.encoding)}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', minWidth: '64px' }} title="Pixel Perfect Preview (1:1)">
+                    <div style={{
+                        width: '48px',
+                        height: '48px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        background: 'var(--bg-main)',
+                        borderRadius: '6px',
+                        border: '1px solid var(--border-subtle)',
+                        overflow: 'hidden'
+                    }}>
+                        <canvas
+                            ref={canvasRef}
+                            style={{
+                                imageRendering: 'pixelated',
+                                display: 'block'
+                            }}
+                        />
+                    </div>
+                    <span style={{ fontSize: '10px', color: 'var(--text-dim)', textTransform: 'uppercase', fontWeight: '600' }}>1:1 Preview</span>
                 </div>
                 <div className="editor-info-text">
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>

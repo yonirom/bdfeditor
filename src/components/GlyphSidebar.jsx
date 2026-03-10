@@ -3,7 +3,7 @@ import { Search, ChevronDown, ChevronRight, Filter } from 'lucide-react';
 import GlyphPreview from './GlyphPreview';
 import { getGlyphDescription, getUnicodeBlock, UNICODE_BLOCKS } from '../utils/unicodeData';
 
-const GlyphSidebar = ({ glyphs, selectedIndex, onSelect }) => {
+const GlyphSidebar = ({ glyphs, selectedEncoding, onSelect }) => {
     const [search, setSearch] = useState('');
     const [filter, setFilter] = useState('all'); // 'all', 'existing', 'missing'
     const [expandedGroups, setExpandedGroups] = useState({});
@@ -143,14 +143,14 @@ const GlyphSidebar = ({ glyphs, selectedIndex, onSelect }) => {
                                 {groupedGlyphs[groupName].map((item) => (
                                     <div
                                         key={item.encoding}
-                                        className={`glyph-item ${selectedIndex === item.originalIndex ? 'selected' : ''} ${!item.exists ? 'missing-item' : ''}`}
+                                        className={`glyph-item ${selectedEncoding === item.encoding ? 'selected' : ''} ${!item.exists ? 'missing-item' : ''}`}
                                         onClick={() => onSelect(item.encoding)}
                                     >
                                         <div className="glyph-sample-text" title="Reference Character">
                                             {String.fromCodePoint(item.encoding)}
                                         </div>
                                         <div className="glyph-preview-box">
-                                            {item.exists ? <GlyphPreview glyph={item.glyph} /> : <span className="empty-placeholder"></span>}
+                                            {item.exists ? <GlyphPreview glyph={item.glyph} pxSize={2} /> : <span className="empty-placeholder"></span>}
                                         </div>
                                         <div className="glyph-info">
                                             <div className="glyph-row">
